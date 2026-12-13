@@ -400,20 +400,25 @@
     while (walker.nextNode()) nodes.push(walker.currentNode);
     const gedaan = new Set();
     for (const node of nodes) {
-      // Niet in links of kopjes: de uitleg komt dan bij het volgende gebruik
-      if (node.parentNode.closest("a, h4, .sectietitel")) continue;
+      // Niet in links (kopjes tellen wel mee). Per tekstblok steeds de vroegste term die nog uitleg mist.
+      if (node.parentNode.closest("a")) continue;
       let huidig = node;
-      for (const [term, uitleg] of UITLEG) {
-        if (gedaan.has(term) || !huidig) continue;
-        const m = new RegExp(`(^|[^\\p{L}])(${term}s?)(?![\\p{L}-])`, "u").exec(huidig.nodeValue);
-        if (!m) continue;
-        gedaan.add(term);
-        const einde = m.index + m[1].length + m[2].length;
-        const rest = huidig.splitText(einde);
+      while (huidig && gedaan.size < UITLEG.length) {
+        let beste = null;
+        for (const [term, uitleg] of UITLEG) {
+          if (gedaan.has(term)) continue;
+          const m = new RegExp(`(^|[^\\p{L}])(${term}s?)(?![\\p{L}-])`, "u").exec(huidig.nodeValue);
+          if (!m) continue;
+          const einde = m.index + m[1].length + m[2].length;
+          if (!beste || einde < beste.einde) beste = { term, uitleg, einde };
+        }
+        if (!beste) break;
+        gedaan.add(beste.term);
+        const rest = huidig.splitText(beste.einde);
         const span = document.createElement("span");
         span.className = "uitleg";
-        span.style.cssText = "font-style:italic;color:#555;";
-        span.textContent = ` (${uitleg})`;
+        span.style.cssText = "font-style:italic;color:#555;font-weight:400;";
+        span.textContent = ` (${beste.uitleg})`;
         rest.parentNode.insertBefore(span, rest);
         huidig = rest;
       }

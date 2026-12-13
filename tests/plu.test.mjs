@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fetchIsRnu, bepaalPlu, docType, pluSamenvatting } from "../lib/plu.js";
-import { buildSummary, fetchRga, fetchRadon, fetchPpr, niveauWaarschuwingen } from "../lib/georisques.js";
+import { fetchIsRnu, bepaalPlu, docType, pluSamenvatting, fetchZones } from "../lib/plu.js";
+import { leesbaarType, summarizeCatnat, buildSummary, fetchRga, fetchRadon, fetchPpr, niveauWaarschuwingen } from "../lib/georisques.js";
 
 const gemeente = (is_rnu) => async () => ({
   ok: true,
@@ -76,4 +76,44 @@ test("hoog of middel komt onder Aandachtspunten, laag niet", () => {
 test("jaartallen catnat noemen 'jaar van de gebeurtenis'", () => {
   const s = buildSummary({ georisques: { status: "ok", catnat: { count: 2, recentYears: [2025] }, risques: { count: 0, types: [] } } });
   assert.ok(s.warnings[0].includes("jaar van de gebeurtenis"));
+});
+
+test("PSMV zonder idurba (Sarlat) wordt aan de zonecode herkend en staat niet onder Positief", () => {
+  const f = [{ properties: { libelle: "PSMV", typezone: "U", destdomi: "01", partition: "DU_24520", idurba: null } }];
+  assert.equal(docType(f[0].properties), "PSMV");
+  const s = buildSummary({ plu: bepaalPlu(f, null, "x") });
+  assert.equal(s.positives.length, 0);
+  assert.ok(s.warnings.some((w) => w.includes("PSMV")));
+  assert.equal(docType({ libelle: "UA", idurba: null }), null);
+});
+
+test("PSMV-teksten bevatten zelf geen tweede uitleg tussen haakjes", () => {
+  const f = [{ properties: { libelle: "PSMV", typezone: "U", partition: "PSMV_31555", idurba: "31555_PSMV_1" } }];
+  const plu = bepaalPlu(f, null, "x");
+  const alles = [plu.message, ...pluSamenvatting(plu).warnings, bepaalPlu([], false, "x").message].join(" ");
+  assert.ok(!/PSMV \(/.test(alles) && !alles.includes("beschermd stadscentrum"));
+});
+
+test("catnat-type wordt leesbaar", () => {
+  assert.equal(leesbaarType("Inondations et/ou Coulées de Boue"), "Inondation en/of modderstroom");
+  assert.equal(leesbaarType("Sécheresse"), "Sécheresse");
+  const c = summarizeCatnat([{ libelle_risque_jo: "Inondations et/ou Coulées de Boue", date_debut_evt: "01/01/2020" }]);
+  assert.deepEqual(c.types, ["Inondation en/of modderstroom (1x)"]);
+});
+
+test("fetchZones: één nieuwe poging bij uitval, geen bij 4xx", async () => {
+  let n = 0;
+  const kort = { eerste: 50, tweede: 50, pauze: 1 };
+  const eenmaalMis = async () => {
+    if (++n === 1) throw new TypeError("fetch failed");
+    return { ok: true, json: async () => ({ features: [1] }) };
+  };
+  assert.deepEqual(await fetchZones("u", eenmaalMis, kort), { features: [1] });
+  assert.equal(n, 2);
+  n = 0;
+  await assert.rejects(fetchZones("u", async () => { n++; throw new TypeError("fetch failed"); }, kort));
+  assert.equal(n, 2);
+  n = 0;
+  await assert.rejects(fetchZones("u", async () => { n++; return { ok: false, status: 400 }; }, kort));
+  assert.equal(n, 1);
 });

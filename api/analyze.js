@@ -1,6 +1,6 @@
 // /api/analyze.js
 import { fetchCatnat, fetchRisques, fetchNiveaus, catnatMessage, buildSummary } from "../lib/georisques.js";
-import { fetchIsRnu, bepaalPlu } from "../lib/plu.js";
+import { fetchIsRnu, bepaalPlu, fetchZones } from "../lib/plu.js";
 
 export const config = { runtime: "nodejs" };
 
@@ -149,17 +149,11 @@ export default async function handler(req, res) {
       JSON.stringify(geoJsonPoint)
     )}`;
 
-    const gpuRes = await fetch(gpuUrl);
-
-    if (gpuRes.ok) {
-      const gpu = await gpuRes.json();
-      // Een leeg resultaat betekent niet automatisch RNU: dat staat alleen in municipality (is_rnu)
-      const isRnu = gpu.features?.length ? null : await fetchIsRnu(codeInsee);
-      const gpuSourceUrl = `https://www.geoportail-urbanisme.gouv.fr/map/#/center/${lon}/${lat}/zoom/${gpu.features?.length ? 17 : 14}`;
-      results.plu = bepaalPlu(gpu.features, isRnu, gpuSourceUrl);
-    } else {
-      throw new Error(`HTTP ${gpuRes.status}`);
-    }
+    const gpu = await fetchZones(gpuUrl);
+    // Een leeg resultaat betekent niet automatisch RNU: dat staat alleen in municipality (is_rnu)
+    const isRnu = gpu.features?.length ? null : await fetchIsRnu(codeInsee);
+    const gpuSourceUrl = `https://www.geoportail-urbanisme.gouv.fr/map/#/center/${lon}/${lat}/zoom/${gpu.features?.length ? 17 : 14}`;
+    results.plu = bepaalPlu(gpu.features, isRnu, gpuSourceUrl);
   } catch (e) {
     results.errors.push("plu: " + e.message);
     results.plu = {
