@@ -229,7 +229,8 @@
       const data = await res.json();
 
       if (!data.ok) {
-        result.innerHTML = `<p style="color:#c00;"><strong>Fout:</strong> ${data.error || "Onbekende fout"}</p>`;
+        const buiten = data.code === "buiten_frankrijk";
+        result.innerHTML = `<div style="background:#fff3cd;border-left:4px solid #ffc107;padding:10px;margin:10px 0;overflow-wrap:anywhere;"><strong>${buiten ? "Deze locatie ligt niet in Frankrijk" : "Dat lukte niet"}</strong><br>${data.error || "Er ging iets mis. Probeer het zo nog eens."}</div>`;
         return;
       }
 
@@ -336,16 +337,21 @@
     let html = `
       <div style="border:1px solid #ddd;padding:10px;margin:10px 0;border-radius:4px;">
         <strong>⚠️ Risico's (Georisques)</strong>
-        <span style="float:right;color:${geo.status === "ok" ? "#28a745" : "#dc3545"};font-size:.85em;">
-          ${geo.status === "ok" ? "✓" : "✗"}
+        <span style="float:right;color:${geo.status === "ok" ? (geo.catnat.count > 0 || geo.risques.count > 0 ? "#b45309" : "#28a745") : "#dc3545"};font-size:.85em;">
+          ${geo.status === "ok" ? (geo.catnat.count > 0 || geo.risques.count > 0 ? "!" : "✓") : "?"}
         </span>
     `;
 
     if (geo.catnat) {
-      html += `<br><span style="font-size:.9em;">Catnat: ${geo.catnat.message}</span>`;
+      const catColor = geo.catnat.count > 0 ? "#b45309" : "inherit";
+      html += `<br><span style="font-size:.9em;color:${catColor};">Natuurrampen: ${geo.catnat.message}</span>`;
       if (geo.catnat.types?.length) {
-        html += `<br><span style="font-size:.85em;color:#666;">Types: ${geo.catnat.types.join(", ")}</span>`;
+        html += `<br><span style="font-size:.85em;color:#666;">Soorten: ${geo.catnat.types.join(", ")}</span>`;
       }
+    }
+
+    if (geo.status !== "ok") {
+      html += `<br><span style="font-size:.9em;">${geo.message}</span>`;
     }
 
     if (geo.risques) {

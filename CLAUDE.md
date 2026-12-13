@@ -12,6 +12,7 @@ Niet in de repo vastgelegd. README.md noemt WordPress/Divi als viewer (embed) en
 - index.html: de pagina met kaartweergave en bronnenlijst; laadt Leaflet 1.9.4 van unpkg en /embed.js.
 - embed.js: frontend (Leaflet-kaart met OpenStreetMap-tegels, WMTS van data.geopf.fr, adreszoeker via data.geopf.fr/geocodage, aanroep van /api/analyze).
 - api/analyze.js: serverless functie; zoekt percelen op via apicarto.ign.fr (cadastre), risico's via georisques.gouv.fr (gaspar catnat en risques) en zonering via apicarto.ign.fr (gpu zone-urba).
+- lib/georisques.js: catnat-telling (alle pagina's, op INSEE-code), risico's en samenvatting; tests/catnat.test.mjs (npm test).
 - api/check.js: serverless functie die altijd JSON met status 200 teruggeeft en bronverwijzingen levert.
 - package.json: alleen naam, versie, private en type module.
 - LICENSE en README.md.

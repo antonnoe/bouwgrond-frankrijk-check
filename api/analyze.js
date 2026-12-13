@@ -1,4 +1,6 @@
 // /api/analyze.js
+import { fetchCatnat, fetchRisques, catnatMessage, buildSummary } from "../lib/georisques.js";
+
 export const config = { runtime: "nodejs" };
 
 export default async function handler(req, res) {
@@ -86,69 +88,45 @@ export default async function handler(req, res) {
     };
   }
 
-  // ========== GEORISQUES: CATNAT + RISQUES ==========
+  // ========== LIGT HET PUNT IN FRANKRIJK? (INSEE-code) ==========
+  if (!codeInsee) {
+    codeInsee = await zoekInsee(lat, lon);
+  }
+  if (!codeInsee) {
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(200).json({
+      ok: false,
+      code: "buiten_frankrijk",
+      error:
+        "Deze locatie ligt niet in Frankrijk, of we kunnen er geen Franse gemeente bij vinden. Deze tool werkt alleen voor adressen, percelen en gemeenten in Frankrijk. Kies een Frans adres, of klik op de kaart op een plek in Frankrijk.",
+    });
+  }
+
+  // ========== GEORISQUES: CATNAT + RISQUES (op gemeente, gelijk aan Georisques zelf) ==========
   try {
-    const [catnatRes, risquesRes] = await Promise.all([
-      fetch(
-        `https://www.georisques.gouv.fr/api/v1/gaspar/catnat?rayon=1000&latlon=${lon},${lat}&page_size=1`
-      ),
-      fetch(
-        `https://www.georisques.gouv.fr/api/v1/gaspar/risques?rayon=1000&latlon=${lon},${lat}`
-      ),
+    const [catnat, risques] = await Promise.all([
+      fetchCatnat(codeInsee),
+      fetchRisques(codeInsee),
     ]);
 
-    const catnat = catnatRes.ok ? await catnatRes.json() : null;
-    const risques = risquesRes.ok ? await risquesRes.json() : null;
-
-    const catnatTotal = catnat?.total || catnat?.data?.length || 0;
-
-    let catnatTypes = [];
-    if (catnatTotal > 0) {
-      try {
-        const typesRes = await fetch(
-          `https://www.georisques.gouv.fr/api/v1/gaspar/catnat?rayon=1000&latlon=${lon},${lat}&page_size=100`
-        );
-        const typesData = await typesRes.json();
-        if (typesData?.data) {
-          catnatTypes = [
-            ...new Set(typesData.data.map((c) => c.libelle_risque_jo)),
-          ].filter(Boolean);
-        }
-      } catch {
-        // Negeer
-      }
-    }
-
-    const risquesList = risques?.data?.[0]?.risques_detail || [];
-    const risquesActifs = risquesList
-      .filter((r) => r.num_risque)
-      .map((r) => r.libelle_risque_long || r.libelle_risque);
-
-    const geoRisquesUrl = buildGeorisquesUrl(
-      lat,
-      lon,
-      adresse,
-      communeNaam,
-      codeInsee
-    );
+    const geoRisquesUrl = buildGeorisquesUrl(lat, lon, adresse, communeNaam, codeInsee);
 
     results.georisques = {
       status: "ok",
+      codeInsee,
       catnat: {
-        count: catnatTotal,
-        types: catnatTypes.slice(0, 5),
-        message:
-          catnatTotal > 0
-            ? `${catnatTotal} arrêté(s) catnat sinds 1982`
-            : "Geen catnat-arresten bekend",
+        count: catnat.count,
+        recentYears: catnat.recentYears,
+        types: catnat.types,
+        message: catnatMessage(catnat),
       },
       risques: {
-        count: risquesActifs.length,
-        types: risquesActifs.slice(0, 5),
+        count: risques.count,
+        types: risques.types,
         message:
-          risquesActifs.length > 0
-            ? `${risquesActifs.length} risico(s) geïdentificeerd`
-            : "Geen bekende risico's",
+          risques.count > 0
+            ? `${risques.count} risico(s) bekend in deze gemeente`
+            : "Geen risico's geregistreerd in GASPAR voor deze gemeente",
       },
       sourceUrl: geoRisquesUrl,
     };
@@ -156,8 +134,9 @@ export default async function handler(req, res) {
     results.errors.push("georisques: " + e.message);
     results.georisques = {
       status: "error",
-      message: "Georisques API niet bereikbaar",
-      sourceUrl: "https://www.georisques.gouv.fr/",
+      message:
+        "Géorisques gaf nu geen antwoord, dus we kunnen deze risico's niet beoordelen. Bekijk ze zelf bij Géorisques.",
+      sourceUrl: buildGeorisquesUrl(lat, lon, adresse, communeNaam, codeInsee),
     };
   }
 
@@ -207,6 +186,7 @@ export default async function handler(req, res) {
   }
 
   // ========== SAMENVATTING ==========
+  if (results.errors.length) res.setHeader("Cache-Control", "no-store");
   results.summary = buildSummary(results);
   results.disclaimer =
     "Indicatief. Geen bouwrecht. Definitieve zekerheid uitsluitend via Certificat d'Urbanisme bij de mairie.";
@@ -232,50 +212,32 @@ function buildGeorisquesUrl(lat, lon, adresse, city, codeInsee) {
   return `https://www.georisques.gouv.fr/mes-risques/connaitre-les-risques-pres-de-chez-moi/rapport2?${params.toString()}`;
 }
 
-function buildSummary(r) {
-  const warnings = [];
-  const positives = [];
-
-  // Georisques
-  if (r.georisques?.catnat?.count > 10) {
-    warnings.push(`Let op: ${r.georisques.catnat.count} catnat-arresten`);
-  } else if (r.georisques?.catnat?.count > 0) {
-    positives.push(`${r.georisques.catnat.count} catnat-arrest(en)`);
-  } else if (
-    r.georisques?.status === "ok" &&
-    r.georisques?.catnat?.count === 0
-  ) {
-    positives.push("Geen catnat-arresten");
-  }
-
-  if (r.georisques?.risques?.count > 0) {
-    warnings.push(`Risico's: ${r.georisques.risques.types.join(", ")}`);
-  } else if (r.georisques?.status === "ok") {
-    positives.push("Geen bekende natuurrisico's");
-  }
-
-  // PLU
-  if (r.plu?.status === "ok") {
-    const zone = r.plu.typeZone || r.plu.zone || "";
-    if (zone.startsWith("U")) {
-      positives.push(`PLU-zone ${r.plu.zone} (bebouwd gebied)`);
-    } else if (zone.startsWith("AU")) {
-      positives.push(`PLU-zone ${r.plu.zone} (toekomstig bouwgebied)`);
-    } else if (zone.startsWith("A")) {
-      warnings.push(`PLU-zone ${r.plu.zone} (landbouwzone - restrictief)`);
-    } else if (zone.startsWith("N")) {
-      warnings.push(`PLU-zone ${r.plu.zone} (natuurzone - zeer restrictief)`);
-    } else {
-      positives.push(`PLU-zone: ${r.plu.zone}`);
+// Zoekt de Franse gemeente (INSEE) bij een punt via de IGN-geocoder; leeg buiten Frankrijk.
+async function zoekInsee(lat, lon) {
+  try {
+    const r = await fetch(
+      `https://data.geopf.fr/geocodage/reverse?lon=${lon}&lat=${lat}&limit=1&index=address`
+    );
+    if (r.ok) {
+      const j = await r.json();
+      const c = j.features?.[0]?.properties?.citycode;
+      const code = Array.isArray(c) ? c[0] : c;
+      if (/^(\d{5}|2[AB]\d{3})$/.test(code || "")) return code;
     }
-  } else if (r.plu?.status === "no_data") {
-    warnings.push("Geen PLU beschikbaar - mogelijk RNU (strenger regime)");
+  } catch {
+    // val terug op percelen
   }
-
-  // Cadastre
-  if (r.cadastre?.status === "ok") {
-    positives.push(`Perceel: ${r.cadastre.reference} (${r.cadastre.commune})`);
+  try {
+    const r = await fetch(
+      `https://data.geopf.fr/geocodage/reverse?lon=${lon}&lat=${lat}&limit=1&index=parcel`
+    );
+    if (r.ok) {
+      const j = await r.json();
+      const p = j.features?.[0]?.properties;
+      if (p?.departmentcode && p?.municipalitycode) return p.departmentcode + p.municipalitycode;
+    }
+  } catch {
+    // geen gemeente gevonden
   }
-
-  return { warnings, positives };
+  return "";
 }
