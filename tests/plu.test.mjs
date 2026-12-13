@@ -38,14 +38,14 @@ test("PSMV (Toulouse) krijgt eigen label en staat niet onder Positief", () => {
   const s = buildSummary({ plu });
   assert.equal(s.positives.length, 0);
   assert.ok(s.warnings.some((w) => w.includes("PSMV")));
-  assert.ok(!s.warnings.concat(s.positives).some((t) => t.includes("PLU-zone PSMV")));
+  assert.ok(!s.warnings.concat(s.positives).some((t) => t.includes("PSMV (bebouwd")));
 });
 
 test("gewone PLU-zone U blijft positief (Guéret)", () => {
   const f = [{ properties: { libelle: "UA", typezone: "U", partition: "DU_23096", idurba: "23096_PLU_20250116" } }];
   const plu = bepaalPlu(f, null, "x");
   assert.equal(plu.docType, "PLU");
-  assert.deepEqual(buildSummary({ plu }).positives, ["PLU-zone UA (bebouwd gebied)"]);
+  assert.deepEqual(buildSummary({ plu }).positives, ["Zone UA in het PLU: bebouwd gebied"]);
 });
 
 const json = (o) => async () => ({ ok: true, text: async () => (o === null ? "" : JSON.stringify(o)) });
