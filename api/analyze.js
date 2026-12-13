@@ -1,5 +1,6 @@
 // /api/analyze.js
-import { fetchCatnat, fetchRisques, catnatMessage, buildSummary } from "../lib/georisques.js";
+import { fetchCatnat, fetchRisques, fetchNiveaus, catnatMessage, buildSummary } from "../lib/georisques.js";
+import { fetchIsRnu, bepaalPlu } from "../lib/plu.js";
 
 export const config = { runtime: "nodejs" };
 
@@ -104,9 +105,10 @@ export default async function handler(req, res) {
 
   // ========== GEORISQUES: CATNAT + RISQUES (op gemeente, gelijk aan Georisques zelf) ==========
   try {
-    const [catnat, risques] = await Promise.all([
+    const [catnat, risques, niveaus] = await Promise.all([
       fetchCatnat(codeInsee),
       fetchRisques(codeInsee),
+      fetchNiveaus(codeInsee, lat, lon),
     ]);
 
     const geoRisquesUrl = buildGeorisquesUrl(lat, lon, adresse, communeNaam, codeInsee);
@@ -128,6 +130,7 @@ export default async function handler(req, res) {
             ? `${risques.count} risico(s) bekend in deze gemeente`
             : "Geen risico's geregistreerd in GASPAR voor deze gemeente",
       },
+      niveaus,
       sourceUrl: geoRisquesUrl,
     };
   } catch (e) {
@@ -150,29 +153,10 @@ export default async function handler(req, res) {
 
     if (gpuRes.ok) {
       const gpu = await gpuRes.json();
-      if (gpu.features?.length) {
-        const props = gpu.features[0].properties;
-        
-        // Exacte Geoportail de l'Urbanisme link
-        const gpuSourceUrl = `https://www.geoportail-urbanisme.gouv.fr/map/#/center/${lon}/${lat}/zoom/17`;
-
-        results.plu = {
-          status: "ok",
-          zone: props.libelle || props.typezone || "Onbekend",
-          typeZone: props.typezone || null,
-          destdomi: props.destdomi || null,
-          partition: props.partition || null,
-          idurba: props.idurba || null,
-          message: `Zone: ${props.libelle || props.typezone || "n.v.t."}`,
-          sourceUrl: gpuSourceUrl,
-        };
-      } else {
-        results.plu = {
-          status: "no_data",
-          message: "Geen PLU-data beschikbaar (mogelijk RNU-gemeente)",
-          sourceUrl: `https://www.geoportail-urbanisme.gouv.fr/map/#/center/${lon}/${lat}/zoom/14`,
-        };
-      }
+      // Een leeg resultaat betekent niet automatisch RNU: dat staat alleen in municipality (is_rnu)
+      const isRnu = gpu.features?.length ? null : await fetchIsRnu(codeInsee);
+      const gpuSourceUrl = `https://www.geoportail-urbanisme.gouv.fr/map/#/center/${lon}/${lat}/zoom/${gpu.features?.length ? 17 : 14}`;
+      results.plu = bepaalPlu(gpu.features, isRnu, gpuSourceUrl);
     } else {
       throw new Error(`HTTP ${gpuRes.status}`);
     }

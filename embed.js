@@ -185,6 +185,18 @@
     setMarker(lat, lon, label);
   });
 
+  // Sluit de lijst met Escape en bij scrollen buiten de lijst
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") suggestBox.style.display = "none";
+  });
+  window.addEventListener(
+    "scroll",
+    () => {
+      suggestBox.style.display = "none";
+    },
+    { passive: true }
+  );
+
   // Sluit suggesties bij klik buiten
   document.addEventListener("click", (e) => {
     if (!suggestBox.contains(e.target) && e.target !== input) {
@@ -283,7 +295,11 @@
 
     // PLU
     if (data.plu) {
-      html += renderSection("Bestemmingsplan (PLU)", data.plu, "📋");
+      html += renderSection(
+        data.plu.docType === "PSMV" ? "Beschermd stadscentrum (PSMV)" : "Bestemmingsplan (PLU)",
+        data.plu,
+        "📋"
+      );
     }
 
     // Georisques
@@ -310,27 +326,98 @@
     `;
 
     result.innerHTML = html;
+    voegUitlegToe(result);
   }
 
   function renderSection(title, section, icon) {
-    const statusColor =
-      section.status === "ok"
-        ? "#28a745"
-        : section.status === "no_data"
-          ? "#ffc107"
-          : "#dc3545";
+    const geel = ["no_data", "rnu", "geen_zone", "onbekend"].includes(section.status);
+    const statusColor = section.status === "ok" ? "#28a745" : geel ? "#ffc107" : "#dc3545";
 
     return `
       <div style="border:1px solid #ddd;padding:10px;margin:10px 0;border-radius:4px;">
-        <strong>${icon} ${title}</strong>
+        <strong class="sectietitel">${icon} ${title}</strong>
         <span style="float:right;color:${statusColor};font-size:.85em;">
-          ${section.status === "ok" ? "✓" : section.status === "no_data" ? "–" : "✗"}
+          ${section.status === "ok" ? "✓" : geel ? "–" : "✗"}
         </span>
         <br>
         <span>${section.message}</span>
         ${section.sourceUrl ? `<br><a href="${section.sourceUrl}" target="_blank" style="font-size:.85em;color:#800000;">Officiële bron →</a>` : ""}
       </div>
     `;
+  }
+
+  function niveauRegel(naam, n, geenTekst) {
+    let tekst;
+    let kleur = "inherit";
+    if (!n || n.status === "error") {
+      tekst = "Kon nu niet worden opgehaald. Bekijk het zelf bij Géorisques.";
+    } else if (n.status === "ok") {
+      tekst = `<strong>${n.label}.</strong> ${n.uitleg || ""}`;
+      if (n.klasse >= (naam === "Klei (krimp en zwel van de grond)" ? 2 : 3) || n.zone >= 3) kleur = "#b45309";
+    } else {
+      tekst = geenTekst;
+    }
+    return `<div style="margin:6px 0;font-size:.9em;overflow-wrap:anywhere;"><span style="color:${kleur};font-weight:600;">${naam}:</span> ${tekst}</div>`;
+  }
+
+  function renderNiveaus(n) {
+    let h = `<div style="margin-top:8px;padding-top:6px;border-top:1px solid #eee;">`;
+    h += niveauRegel("Radon", n.radon, "Geen gegevens voor deze gemeente.");
+    h += niveauRegel("Aardbevingen", n.seisme, "Geen gegevens voor deze gemeente.");
+    h += niveauRegel(
+      "Klei (krimp en zwel van de grond)",
+      n.klei,
+      "Op dit punt geeft Géorisques geen kleiklasse. Meestal betekent dat dat er geen gevoelige klei zit, maar dat is geen garantie. Controleer het bij Géorisques."
+    );
+    if (!n.ppr || n.ppr.status === "error") {
+      h += niveauRegel("Risicopreventieplannen (PPR)", n.ppr, "");
+    } else if (n.ppr.count === 0) {
+      h += `<div style="margin:6px 0;font-size:.9em;"><span style="font-weight:600;">Risicopreventieplannen (PPR):</span> Geen PPR gevonden voor deze gemeente.</div>`;
+    } else {
+      h += `<div style="margin:6px 0;font-size:.9em;overflow-wrap:anywhere;"><span style="color:#b45309;font-weight:600;">Risicopreventieplannen (PPR):</span> ${n.ppr.count} gevonden voor deze gemeente. Zo'n plan bepaalt per zone wat je wel en niet mag bouwen.<ul style="margin:4px 0 0 0;padding-left:20px;">${n.ppr.items
+        .slice(0, 6)
+        .map((i) => `<li>${i.naam} (${i.soort})</li>`)
+        .join("")}</ul></div>`;
+    }
+    return h + `</div>`;
+  }
+
+  /* ===== UITLEG BIJ HET EERSTE GEBRUIK VAN VAKTERMEN ===== */
+
+  const UITLEG = [
+    ["catnat-arrêtés", "officiële besluiten waarmee de staat een natuurramp erkent"],
+    ["Tassements différentiels", "ongelijke verzakking van de grond, waardoor gebouwen scheuren"],
+    ["Inondation", "overstroming"],
+    ["RNU", "Règlement National d'Urbanisme: de landelijke basisregels voor gemeenten zonder eigen plan"],
+    ["PLU", "plan local d'urbanisme: het bestemmingsplan van de gemeente"],
+    ["PSMV", "plan de sauvegarde et de mise en valeur: het plan voor een beschermd stadscentrum"],
+    ["mairie", "het gemeentehuis"],
+  ];
+
+  function voegUitlegToe(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    const gedaan = new Set();
+    for (const node of nodes) {
+      // Niet in links of kopjes: de uitleg komt dan bij het volgende gebruik
+      if (node.parentNode.closest("a, h4, .sectietitel")) continue;
+      let huidig = node;
+      for (const [term, uitleg] of UITLEG) {
+        if (gedaan.has(term) || !huidig) continue;
+        const m = new RegExp(`(^|[^\\p{L}])(${term}s?)(?![\\p{L}-])`, "u").exec(huidig.nodeValue);
+        if (!m) continue;
+        gedaan.add(term);
+        const einde = m.index + m[1].length + m[2].length;
+        const rest = huidig.splitText(einde);
+        const span = document.createElement("span");
+        span.className = "uitleg";
+        span.style.cssText = "font-style:italic;color:#555;";
+        span.textContent = ` (${uitleg})`;
+        rest.parentNode.insertBefore(span, rest);
+        huidig = rest;
+      }
+    }
   }
 
   function renderGeorisques(geo) {
@@ -353,6 +440,8 @@
     if (geo.status !== "ok") {
       html += `<br><span style="font-size:.9em;">${geo.message}</span>`;
     }
+
+    if (geo.niveaus) html += renderNiveaus(geo.niveaus);
 
     if (geo.risques) {
       html += `<br><span style="font-size:.9em;">Risico's: ${geo.risques.message}</span>`;
