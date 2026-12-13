@@ -409,7 +409,9 @@
           if (gedaan.has(term)) continue;
           const m = new RegExp(`(^|[^\\p{L}])(${term}s?)(?![\\p{L}-])`, "u").exec(huidig.nodeValue);
           if (!m) continue;
-          const einde = m.index + m[1].length + m[2].length;
+          let einde = m.index + m[1].length + m[2].length;
+          // Staat de term tussen haakjes, "(PLU)", zet de uitleg dan achter het sluithaakje
+          if (m[1] === "(" && huidig.nodeValue[einde] === ")") einde += 1;
           if (!beste || einde < beste.einde) beste = { term, uitleg, einde };
         }
         if (!beste) break;
